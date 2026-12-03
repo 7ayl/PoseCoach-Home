@@ -8,12 +8,13 @@ import { api } from '../api'
 
 const video = ref(null)
 const canvas = ref(null)
-let pose, camera, raf
+let pose, camera
 const exercise = ref('squat')
 const reps = ref(0)
 const score = ref(100)
 const feedback = ref('请将身体完整置于摄像头中')
 let state = 'up'
+let startedAt = Date.now()
 const samples = []
 
 function angle(a, b, c) {
@@ -28,14 +29,14 @@ function smoothPoint(p) {
   if (!p) return p
   samples.push(p)
   if (samples.length > 5) samples.shift()
-  return { ...p, x: samples.reduce((v,x)=>v+x.x,0)/samples.length, y: samples.reduce((v,x)=>v+x.y,0)/samples.length }
+  return { x: samples.reduce((v,x)=>v+x.x,0)/samples.length, y: samples.reduce((v,x)=>v+x.y,0)/samples.length, z:p.z }
 }
 
 function evaluate(lm) {
   if (!lm) return
   if (exercise.value === 'squat') {
     const hip = smoothPoint(lm[24]), knee = lm[26], ankle = lm[28]
-    const leftKnee = angle(hip, knee, ankle)
+    const leftKnee = hip ? angle(hip, knee, ankle) : 180
     const hipRight = lm[23], kneeRight = lm[25], ankleRight = lm[27]
     const rightKnee = angle(hipRight, kneeRight, ankleRight)
     const kneeAngle = (leftKnee + rightKnee)/2
@@ -72,6 +73,7 @@ function onResults(results) {
 }
 
 onMounted(async () => {
+  startedAt = Date.now()
   pose = new Pose({ locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}` })
   pose.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence:.5, minTrackingConfidence:.5 })
   pose.onResults(onResults)
@@ -83,7 +85,8 @@ onBeforeUnmount(() => { if (camera) camera.stop(); if (pose) pose.close() })
 
 async function saveRecord() {
   try {
-    await api.request('/records', { method:'POST', body:JSON.stringify({ exerciseId: exercise.value==='squat'?1:2, durationSeconds:0, reps:reps.value, qualityScore:score.value, feedbackSummary:feedback.value }) })
+    const durationSeconds = Math.max(1, Math.round((Date.now()-startedAt)/1000))
+    await api.request('/records', { method:'POST', body:JSON.stringify({ exerciseId: exercise.value==='squat'?1:2, durationSeconds, reps:reps.value, qualityScore:score.value, feedbackSummary:feedback.value }) })
     feedback.value = '训练记录已保存'
   } catch (error) { feedback.value = error.message }
 }

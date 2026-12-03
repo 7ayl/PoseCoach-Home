@@ -1,5 +1,5 @@
 const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '../../.env') });
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
 const express = require('express');
 const cors = require('cors');
@@ -187,6 +187,15 @@ app.get('/api/admin/users', auth('admin'), async (req, res, next) => {
     );
     res.json(rows);
   } catch (error) { next(error); }
+});
+
+const clientDist = path.join(__dirname, '../../client/dist');
+app.use(express.static(clientDist));
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api')) return next();
+  res.sendFile(path.join(clientDist, 'index.html'), (error) => {
+    if (error) next(error);
+  });
 });
 
 app.use((error, req, res, next) => {
