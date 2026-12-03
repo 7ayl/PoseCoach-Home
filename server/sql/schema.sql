@@ -50,5 +50,6 @@ CREATE TABLE IF NOT EXISTS user_preferences (
   camera_enabled TINYINT(1) DEFAULT 1,
   reminder_enabled TINYINT(1) DEFAULT 1,
   theme VARCHAR(20) DEFAULT 'light',
+  face_mask_enabled TINYINT(1) NOT NULL DEFAULT 0,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );

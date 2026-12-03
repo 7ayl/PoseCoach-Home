@@ -1,92 +1,129 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Pose } from '@mediapipe/pose'
 import { Camera } from '@mediapipe/camera_utils'
 import { drawConnectors, drawLandmarks } from '@mediapipe/drawing_utils'
 import { POSE_CONNECTIONS } from '@mediapipe/pose'
 import { api } from '../api'
+import { PoseCoachEngine } from '../poseCoach'
 
 const video = ref(null)
 const canvas = ref(null)
-let pose, camera
 const exercise = ref('squat')
 const reps = ref(0)
 const score = ref(100)
-const feedback = ref('请将身体完整置于摄像头中')
-let state = 'up'
+const feedback = ref('请后退，确保全身入镜')
+const faceMaskEnabled = ref(localStorage.getItem('face_mask_enabled') === 'true')
+const cameraError = ref('')
+const engine = new PoseCoachEngine()
+let pose, camera, currentLandmarks = null
 let startedAt = Date.now()
-const samples = []
 
-function angle(a, b, c) {
-  const ab = { x: a.x-b.x, y: a.y-b.y, z: (a.z||0)-(b.z||0) }
-  const cb = { x: c.x-b.x, y: c.y-b.y, z: (c.z||0)-(b.z||0) }
-  const dot = ab.x*cb.x + ab.y*cb.y + ab.z*cb.z
-  const norm = Math.sqrt(ab.x*ab.x+ab.y*ab.y+ab.z*ab.z) * Math.sqrt(cb.x*cb.x+cb.y*cb.y+cb.z*cb.z)
-  return norm ? Math.acos(Math.max(-1, Math.min(1, dot/norm))) * 180/Math.PI : 0
-}
+watch(exercise, value => {
+  engine.setExercise(value)
+  reps.value = 0
+  score.value = 100
+  feedback.value = '请后退，确保全身入镜'
+  currentLandmarks = null
+})
 
-function smoothPoint(p) {
-  if (!p) return p
-  samples.push(p)
-  if (samples.length > 5) samples.shift()
-  return { x: samples.reduce((v,x)=>v+x.x,0)/samples.length, y: samples.reduce((v,x)=>v+x.y,0)/samples.length, z:p.z }
-}
-
-function evaluate(lm) {
-  if (!lm) return
-  if (exercise.value === 'squat') {
-    const hip = smoothPoint(lm[24]), knee = lm[26], ankle = lm[28]
-    const leftKnee = hip ? angle(hip, knee, ankle) : 180
-    const hipRight = lm[23], kneeRight = lm[25], ankleRight = lm[27]
-    const rightKnee = angle(hipRight, kneeRight, ankleRight)
-    const kneeAngle = (leftKnee + rightKnee)/2
-    let quality = 100
-    if (kneeAngle < 80) { feedback.value = '下蹲不要过深'; quality -= 20 }
-    else if (kneeAngle > 150) { feedback.value = '请继续下蹲'; quality -= 5 }
-    else { feedback.value = '姿势良好，保持稳定' }
-    const kneeDiff = Math.abs(leftKnee-rightKnee)
-    if (kneeDiff > 12) { feedback.value = '左右膝盖高度不对称'; quality -= 15 }
-    score.value = Math.max(0, quality)
-    if (kneeAngle < 105 && state === 'up') state = 'down'
-    if (kneeAngle > 150 && state === 'down') { reps.value++; state = 'up' }
-  } else {
-    const shoulder = lm[12], elbow = lm[14], wrist = lm[16]
-    const elbowAngle = angle(shoulder, elbow, wrist)
-    if (elbowAngle < 85) { feedback.value = '下落幅度到位'; score.value = 95 }
-    else if (elbowAngle > 155) { feedback.value = '手臂已伸直'; score.value = 100 }
-    else { feedback.value = '控制速度并保持核心收紧'; score.value = 88 }
-    if (elbowAngle < 95 && state === 'up') state = 'down'
-    if (elbowAngle > 155 && state === 'down') { reps.value++; state = 'up' }
+watch(faceMaskEnabled, async enabled => {
+  localStorage.setItem('face_mask_enabled', String(enabled))
+  if (localStorage.getItem('posecoach_token')) {
+    try { await api.request('/preferences', { method: 'PUT', body: JSON.stringify({ faceMaskEnabled: enabled }) }) }
+    catch (error) { cameraError.value = `隐私偏好未能同步：${error.message}` }
   }
+  renderLatest()
+})
+
+function drawFaceMask(ctx, landmarks) {
+  if (!faceMaskEnabled.value || !landmarks?.[0]) return
+  const face = [landmarks[0], landmarks[7], landmarks[8], landmarks[3], landmarks[6]].filter(Boolean)
+  if (!face.length) return
+  const xs = face.map(point => point.x * canvas.value.width)
+  const ys = face.map(point => point.y * canvas.value.height)
+  const left = Math.min(...xs) - 16
+  const top = Math.min(...ys) - 18
+  const width = Math.max(38, Math.max(...xs) - Math.min(...xs) + 32)
+  const height = Math.max(48, Math.max(...ys) - Math.min(...ys) + 32)
+  ctx.save()
+  ctx.fillStyle = 'rgba(18, 55, 42, 0.96)'
+  ctx.beginPath()
+  ctx.ellipse(left + width / 2, top + height / 2, width / 2, height / 2, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
+function renderLatest() {
+  if (!canvas.value || !currentLandmarks) return
+  const ctx = canvas.value.getContext('2d')
+  drawFaceMask(ctx, currentLandmarks)
 }
 
 function onResults(results) {
+  if (!canvas.value) return
   const ctx = canvas.value.getContext('2d')
-  ctx.save(); ctx.clearRect(0, 0, canvas.value.width, canvas.value.height)
+  ctx.save()
+  ctx.clearRect(0, 0, canvas.value.width, canvas.value.height)
   if (results.image) ctx.drawImage(results.image, 0, 0, canvas.value.width, canvas.value.height)
-  if (results.poseLandmarks) {
-    drawConnectors(ctx, results.poseLandmarks, POSE_CONNECTIONS, { color:'#39d98a', lineWidth:3 })
-    drawLandmarks(ctx, results.poseLandmarks, { color:'#fff', lineWidth:1, radius:3 })
-    evaluate(results.poseLandmarks)
+  currentLandmarks = results.poseLandmarks || null
+  if (currentLandmarks) {
+    drawConnectors(ctx, currentLandmarks, POSE_CONNECTIONS, { color: '#39d98a', lineWidth: 3 })
+    drawLandmarks(ctx, currentLandmarks, { color: '#fff', lineWidth: 1, radius: 3 })
+    const result = engine.process(currentLandmarks)
+    reps.value = result.reps
+    score.value = result.valid ? result.score : 0
+    feedback.value = result.message.text
+    drawFaceMask(ctx, currentLandmarks)
+  } else {
+    const result = engine.process(null)
+    score.value = 0
+    feedback.value = result.message.text
   }
   ctx.restore()
 }
 
 onMounted(async () => {
   startedAt = Date.now()
-  pose = new Pose({ locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}` })
-  pose.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence:.5, minTrackingConfidence:.5 })
-  pose.onResults(onResults)
-  camera = new Camera(video.value, { onFrame: async()=>{ await pose.send({image:video.value}) }, width:640, height:480 })
-  await camera.start()
+  if (localStorage.getItem('posecoach_token')) {
+    try {
+      const preferences = await api.request('/preferences')
+      faceMaskEnabled.value = preferences.faceMaskEnabled
+      localStorage.setItem('face_mask_enabled', String(preferences.faceMaskEnabled))
+    } catch { /* use local preference when offline or migration is pending */ }
+  }
+  try {
+    pose = new Pose({ locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}` })
+    pose.setOptions({ modelComplexity: 1, smoothLandmarks: true, minDetectionConfidence: .5, minTrackingConfidence: .5 })
+    pose.onResults(onResults)
+    camera = new Camera(video.value, {
+      onFrame: async () => { if (pose && video.value?.readyState >= 2) await pose.send({ image: video.value }) },
+      width: 640,
+      height: 480
+    })
+    await camera.start()
+  } catch (error) {
+    cameraError.value = `无法启动摄像头：${error.message || '请检查权限并使用 HTTPS 或 localhost'}`
+    feedback.value = '请允许摄像头权限并确保全身入镜'
+  }
 })
 
-onBeforeUnmount(() => { if (camera) camera.stop(); if (pose) pose.close() })
+onBeforeUnmount(() => {
+  if (camera) camera.stop()
+  if (pose) pose.close()
+})
 
 async function saveRecord() {
+  if (!localStorage.getItem('posecoach_token')) {
+    feedback.value = '请先登录后保存训练记录'
+    return
+  }
   try {
-    const durationSeconds = Math.max(1, Math.round((Date.now()-startedAt)/1000))
-    await api.request('/records', { method:'POST', body:JSON.stringify({ exerciseId: exercise.value==='squat'?1:2, durationSeconds, reps:reps.value, qualityScore:score.value, feedbackSummary:feedback.value }) })
+    const durationSeconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+    await api.request('/records', {
+      method: 'POST',
+      body: JSON.stringify({ exerciseId: exercise.value === 'squat' ? 1 : 2, durationSeconds, reps: reps.value, qualityScore: score.value, feedbackSummary: feedback.value })
+    })
     feedback.value = '训练记录已保存'
   } catch (error) { feedback.value = error.message }
 }
@@ -94,16 +131,23 @@ async function saveRecord() {
 
 <template>
   <div>
-    <div class="page-header"><h1>实时动作训练</h1><select v-model="exercise"><option value="squat">深蹲</option><option value="pushup">俯卧撑</option></select></div>
+    <div class="page-header">
+      <h1>实时动作训练</h1>
+      <label>动作 <select v-model="exercise"><option value="squat">深蹲</option><option value="pushup">俯卧撑</option></select></label>
+    </div>
+    <p v-if="cameraError" class="notice">{{ cameraError }}</p>
     <div class="grid grid-2">
       <div class="card">
-        <div style="position:relative"><video ref="video" autoplay muted playsinline style="display:none"></video><canvas ref="canvas" width="640" height="480" style="width:100%;border-radius:10px;background:#111"></canvas></div>
+        <label style="display:block;margin-bottom:12px"><input v-model="faceMaskEnabled" type="checkbox" /> 遮挡面部</label>
+        <video ref="video" autoplay muted playsinline style="display:none"></video>
+        <canvas ref="canvas" width="640" height="480" style="width:100%;border-radius:10px;background:#111"></canvas>
       </div>
       <div class="grid">
-        <div class="card"><div class="metric">{{ reps }}</div><p>完成次数</p></div>
-        <div class="card"><div class="metric">{{ score }}分</div><p>动作标准率</p></div>
-        <div class="card"><h3>实时提示</h3><p>{{ feedback }}</p><button class="primary" @click="saveRecord">保存本次训练</button></div>
+        <div class="card"><div class="metric">{{ reps }}</div><p>完整动作次数</p></div>
+        <div class="card"><div class="metric">{{ score }}分</div><p>当前动作评估</p></div>
+        <div class="card"><h3>实时提示</h3><p aria-live="polite">{{ feedback }}</p><button class="primary" @click="saveRecord">保存本次训练</button></div>
       </div>
     </div>
+    <p class="notice">摄像头画面仅在浏览器内处理，不会上传或保存视频。</p>
   </div>
 </template>
