@@ -3,13 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "dev": "concurrently \"pnpm run dev:server\" \"pnpm run dev:client\"",
     "dev:server": "nodemon server/src/index.js",
-    "dev:client": "npm --prefix client run dev",
-    "build": "npm --prefix client run build",
+    "dev:client": "pnpm --dir client run dev",
+    "build": "pnpm --dir client run build",
     "start": "node server/src/index.js",
     "seed": "node server/src/seed.js",
-    "check": "node --check server/src/index.js && node --check server/src/seed.js"
+    "check": "node --check server/src/index.js && node --check server/src/content.js && node --check server/src/content-validation.js && node --check server/src/seed.js",
+    "test": "pnpm run check && node --test server/tests/*.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

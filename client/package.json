@@ -22,9 +22,6 @@
     "vite": "^6.1.0"
   },
   "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "vue-demi"
-    ]
+    "onlyBuiltDependencies": ["esbuild", "vue-demi"]
   }
 }
