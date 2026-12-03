@@ -55,14 +55,12 @@ app.post('/api/auth/register', async (req, res, next) => {
     }
     const [exists] = await pool.execute('SELECT id FROM users WHERE username=?', [username]);
     if (exists.length) return res.status(409).json({ message: '用户名已存在' });
-
     const passwordHash = await bcrypt.hash(password, 10);
     const [result] = await pool.execute(
       'INSERT INTO users (username,password_hash,height_cm,weight_kg) VALUES (?,?,?,?)',
       [username, passwordHash, heightCm || null, weightKg || null]
     );
     await pool.execute('INSERT INTO user_preferences (user_id) VALUES (?)', [result.insertId]);
-
     const user = { id: result.insertId, username, role: 'user' };
     res.status(201).json({ token: signToken(user), user });
   } catch (error) { next(error); }
@@ -98,6 +96,25 @@ app.put('/api/profile', auth(), async (req, res, next) => {
       [req.body.heightCm || null, req.body.weightKg || null, req.user.id]
     );
     res.json({ message: '身体数据已更新' });
+  } catch (error) { next(error); }
+});
+
+app.get('/api/preferences', auth(), async (req, res, next) => {
+  try {
+    const [rows] = await pool.execute(
+      'SELECT face_mask_enabled FROM user_preferences WHERE user_id=?', [req.user.id]
+    );
+    res.json({ faceMaskEnabled: Boolean(rows[0]?.face_mask_enabled) });
+  } catch (error) { next(error); }
+});
+
+app.put('/api/preferences', auth(), async (req, res, next) => {
+  try {
+    await pool.execute(
+      'INSERT INTO user_preferences (user_id,face_mask_enabled) VALUES (?,?) ON DUPLICATE KEY UPDATE face_mask_enabled=VALUES(face_mask_enabled)',
+      [req.user.id, req.body.faceMaskEnabled ? 1 : 0]
+    );
+    res.json({ faceMaskEnabled: Boolean(req.body.faceMaskEnabled) });
   } catch (error) { next(error); }
 });
 
@@ -196,9 +213,7 @@ const clientDist = path.join(__dirname, '../../client/dist');
 app.use(express.static(clientDist));
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api')) return next();
-  res.sendFile(path.join(clientDist, 'index.html'), (error) => {
-    if (error) next(error);
-  });
+  res.sendFile(path.join(clientDist, 'index.html'), error => error && next(error));
 });
 
 app.use((error, req, res, next) => {
