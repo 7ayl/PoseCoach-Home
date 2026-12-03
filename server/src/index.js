@@ -6,6 +6,7 @@ const cors = require('cors');
 const mysql = require('mysql2/promise');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { createContentRouter } = require('./content');
 
 const app = express();
 app.use(cors());
@@ -179,6 +180,8 @@ app.get('/api/ranking', auth(), async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.use('/api', createContentRouter({ pool, auth }));
+
 app.get('/api/admin/exercises', auth('admin'), async (req, res, next) => {
   try {
     const [rows] = await pool.execute('SELECT * FROM exercises ORDER BY id');
@@ -215,7 +218,7 @@ app.get('*', (req, res, next) => {
 
 app.use((error, req, res, next) => {
   console.error(error);
-  res.status(500).json({ message: '服务器内部错误', detail: error.message });
+  res.status(error.status || 500).json({ message: error.status ? error.message : '服务器内部错误' });
 });
 
 const port = Number(process.env.PORT || 3000);
