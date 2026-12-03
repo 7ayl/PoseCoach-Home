@@ -1,0 +1,7 @@
+# 依赖目录
+node_modules/
+client/node_modules/
+server/.env
+*.log
+.DS_Store
+dist/
