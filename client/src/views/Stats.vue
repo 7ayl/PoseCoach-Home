@@ -3,16 +3,24 @@ import { onMounted, ref } from 'vue'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
-import { LineChart, BarChart } from 'echarts/charts'
+import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { api } from '../api'
 
-use([CanvasRenderer, LineChart, BarChart, GridComponent, TooltipComponent, LegendComponent])
+use([CanvasRenderer, LineChart, GridComponent, TooltipComponent, LegendComponent])
+
 const summary = ref({ sessions: 0, duration: 0, reps: 0, quality: 0 })
-const trend = ref([])
 const records = ref([])
-const lineOption = ref({})
+const trend = ref([])
 const error = ref('')
+
+const lineOption = ref({
+  tooltip: { trigger: 'axis' },
+  legend: { data: ['训练时长', '标准率'] },
+  xAxis: { type: 'category', data: [] },
+  yAxis: [{ type: 'value', name: '秒' }, { type: 'value', name: '分', max: 100 }],
+  series: []
+})
 
 onMounted(async () => {
   try {
@@ -26,7 +34,7 @@ onMounted(async () => {
       xAxis: { type: 'category', data: trend.value.map(x => x.date) },
       yAxis: [{ type: 'value', name: '秒' }, { type: 'value', name: '分', max: 100 }],
       series: [
-        { name: '训练时长', type: 'line', smooth: true, data: trend.value.map(x => x.duration) },
+        { name: '训练时长', type: 'line', smooth: true, data: trend.value.map(x => Number(x.duration)) },
         { name: '标准率', type: 'line', smooth: true, yAxisIndex: 1, data: trend.value.map(x => Number(x.quality).toFixed(1)) }
       ]
     }
